@@ -1,0 +1,166 @@
+# ============================================================
+#  CORE: traefik + cloudflared + postgres + registry + backup
+#  Поднимается ПЕРВЫМ при миграции (make deploy-core / bootstrap).
+#  Боты НЕ здесь — они стартуют отдельно после проверки core.
+#
+#  Переменные берутся из .env + .env.runtime (расшифрованные секреты).
+# ============================================================
+
+networks:
+  edge:
+    name: edge          # traefik <-> web/bots/workers
+  internal:
+    name: internal      # postgres <-> приложения, наружу не выставляется
+    internal: true
+
+volumes:
+  postgres_data:
+    name: postgres_data
+  traefik_data:
+    name: traefik_data
+
+services:
+  # ВАЖНО: traefik должен быть достаточно новым для текущего Docker Engine.
+  # Docker 29+ отбрасывает docker-API < 1.40; docker-клиент в старом traefik
+  # (<=v3.1) шлёт ping версией 1.24 ДО негоциации -> демон рубит его, провайдер
+  # docker не видит контейнеры и ВСЕ роутеры дают 404. v3.7 негоциирует корректно.
+  traefik:
+    image: traefik:v3.7
+    container_name: traefik
+    restart: unless-stopped
+    command:
+      - "--configFile=/etc/traefik/traefik.yml"
+    environment:
+      - TZ=${TZ}
+    networks:
+      - edge
+    # Портов наружу НЕТ — трафик приходит только из cloudflared по docker-сети.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ../traefik/dynamic:/etc/traefik/dynamic:ro
+      - traefik_data:/data
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    restart: unless-stopped
+    networks:
+      - edge
+    # Чтобы туннель мог пробрасывать сервисы, слушающие на ЛОКАЛХОСТЕ хоста
+    # (например opencode на host:3000) — обращение через host.docker.internal.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["tunnel", "--config", "/etc/cloudflared/config.yml", "run"]
+    volumes:
+      - ../cloudflared/config.rendered.yml:/etc/cloudflared/config.yml:ro
+      - ../cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
+    depends_on:
+      - traefik
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    networks:
+      - internal
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - TZ=${TZ}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Свой Docker-registry: образы проектов пушатся сюда (make snapshot),
+  # данные лежат под ${DATA_ROOT}/_registry -> попадают в restic-бэкап и
+  # переезжают на новый сервер сами. Публикуется ТОЛЬКО на 127.0.0.1:5000
+  # (docker daemon хоста тянет/пушит образы отсюда; наружу порт не торчит).
+  registry:
+    image: registry:2
+    container_name: registry
+    restart: unless-stopped
+    networks:
+      # edge (НЕ internal): у internal-сети нет шлюза к хосту, и публикация
+      # порта 127.0.0.1:5000 на ней молча не работает.
+      - edge
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      # Разрешаем удаление блобов, иначе registry garbage-collect (в snapshot.sh)
+      # не сможет освобождать место и том реестра будет расти безгранично.
+      - REGISTRY_STORAGE_DELETE_ENABLED=true
+      - TZ=${TZ}
+    volumes:
+      - ${DATA_ROOT:-/srv/data}/_registry:/var/lib/registry
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5000/v2/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Контейнер бэкапов: cron внутри, pg_dumpall + restic в S3.
+  # Это ЛЁГКИЙ предохранитель: каждые N часов сохраняет дамп БД + текущее
+  # содержимое ${DATA_ROOT} (включая _registry/_volumes от последнего
+  # snapshot). ПОЛНЫЙ портативный захват (свежий экспорт томов + push
+  # образов в registry) делает `make snapshot` на ХОСТЕ — у него есть
+  # доступ к docker. Перед миграцией всегда запускай `make snapshot`.
+  # Данные монтируются по ТОМУ ЖЕ пути (${DATA_ROOT}), чтобы restic
+  # сохранял абсолютные пути и корректно восстанавливал их на новом хосте.
+  backup:
+    image: ${RESTIC_IMAGE:-restic/restic:latest}
+    container_name: backup
+    # Стабильный hostname: restic метит локи hostname+PID. Без него после
+    # пересоздания контейнера прерванный prune оставляет «чужой» лок, который
+    # restic unlock не считает своим и не чистит -> ротация падает. С фиксом
+    # новый backup видит старый лок как свой (PID мёртв) и снимает его.
+    hostname: infra-backup
+    restart: unless-stopped
+    networks:
+      # internal — чтобы дотянуться до postgres (pg_dumpall).
+      # edge — ОБЯЗАТЕЛЬНО: egress в интернет (restic -> R2 + apk add pg-client).
+      # Без edge контейнер в internal:true без выхода наружу — restic/apk молча
+      # висят на DNS (dial tcp ... 127.0.0.11:53: server misbehaving).
+      - internal
+      - edge
+    environment:
+      - RESTIC_REPOSITORY=${RESTIC_REPOSITORY}
+      - RESTIC_PASSWORD=${RESTIC_PASSWORD}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - PGHOST=postgres
+      - PGUSER=${POSTGRES_USER}
+      - PGPASSWORD=${POSTGRES_PASSWORD}
+      - DATA_ROOT=${DATA_ROOT:-/srv/data}
+      - BACKUP_EXTRA_PATHS=${BACKUP_EXTRA_PATHS:-}
+      - RESTIC_EXCLUDE_FILE=${RESTIC_EXCLUDE_FILE:-}
+      - BACKUP_CRON=${BACKUP_CRON}
+      - RESTIC_KEEP_DAILY=${RESTIC_KEEP_DAILY}
+      - RESTIC_KEEP_WEEKLY=${RESTIC_KEEP_WEEKLY}
+      - RESTIC_KEEP_MONTHLY=${RESTIC_KEEP_MONTHLY}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache postgresql16-client >/dev/null 2>&1 || apk add --no-cache postgresql-client
+        echo "$$BACKUP_CRON /scripts/backup.sh" > /etc/crontabs/root
+        echo "Backup cron: $$BACKUP_CRON"
+        crond -f -l 8
+    volumes:
+      - ../scripts:/scripts:ro
+      - ../host:/host:ro                                  # excludes-файл для restic (RESTIC_EXCLUDE_FILE=/host/...)
+      - ${DATA_ROOT:-/srv/data}:${DATA_ROOT:-/srv/data}   # файлы сервисов + сюда же пишется дамп БД
+      # ВТОРАЯ ПОЛОСА: home целиком (ro) — host-инструменты/конфиги уезжают в
+      # restic тем же путём (см. BACKUP_EXTRA_PATHS=/home/greg в config.env).
+      - /home:/home:ro
+      # Прочие доп. пути вне DATA_ROOT/home — монтируй ТЕМ ЖЕ путём и пропиши
+      # в BACKUP_EXTRA_PATHS. Пример:
+      # - /etc/myapp:/etc/myapp:ro
+    depends_on:
+      postgres:
+        condition: service_healthy

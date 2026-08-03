@@ -1,0 +1,8 @@
+# Манифест проекта для тулинга (scripts/projects.sh).
+# Runtime-определение — в compose.yml рядом.
+name: __NAME__
+enabled: false          # поставь true, когда проект готов к запуску
+kind: service           # service | worker | bot
+capture: image          # image (рекоменд.) | commit (тащит writable-слой, растит бэкап)
+domain: __DOMAIN__
+port: __PORT__

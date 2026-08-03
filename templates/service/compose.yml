@@ -1,0 +1,34 @@
+# projects/__NAME__/compose.yml — веб/API сервис (edge + internal, через traefik).
+# Образ собирается из ./Dockerfile и пушится в registry под этим же image:.
+networks:
+  edge:
+    external: true
+  internal:
+    external: true
+
+volumes:
+  __NAME___data:
+    name: __NAME___data
+
+services:
+  __NAME__:
+    build: .
+    image: ${REGISTRY_HOST:-localhost:5000}/__NAME__:latest
+    container_name: __NAME__
+    restart: unless-stopped
+    networks: [edge, internal]
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - TZ=${TZ}
+    volumes:
+      # Данные под именованным томом — snapshot выгрузит его в _volumes/*.tar
+      - __NAME___data:/app/data
+    labels:
+      - "infra.managed=true"
+      - "infra.project=__NAME__"
+      - "infra.kind=service"
+      - "traefik.enable=true"
+      - "traefik.http.routers.__NAME__.rule=Host(`__DOMAIN__`)"
+      - "traefik.http.routers.__NAME__.entrypoints=web"
+      - "traefik.http.routers.__NAME__.middlewares=secure-headers@file,compress@file"
+      - "traefik.http.services.__NAME__.loadbalancer.server.port=__PORT__"

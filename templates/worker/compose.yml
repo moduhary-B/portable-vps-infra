@@ -1,0 +1,25 @@
+# projects/__NAME__/compose.yml — фоновый воркер/парсер (только internal).
+networks:
+  internal:
+    external: true
+
+volumes:
+  __NAME___data:
+    name: __NAME___data
+
+services:
+  __NAME__:
+    build: .
+    image: ${REGISTRY_HOST:-localhost:5000}/__NAME__:latest
+    container_name: __NAME__
+    restart: unless-stopped
+    networks: [internal]
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - TZ=${TZ}
+    volumes:
+      - __NAME___data:/app/data
+    labels:
+      - "infra.managed=true"
+      - "infra.project=__NAME__"
+      - "infra.kind=worker"

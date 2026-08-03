@@ -1,0 +1,5 @@
+# Манифест проекта для тулинга (scripts/projects.sh).
+name: __NAME__
+enabled: false          # поставь true, когда проект готов
+kind: bot               # service | worker | bot — боты стартуют ОТДЕЛЬНО
+capture: image          # image (рекоменд.) | commit

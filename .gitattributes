@@ -1,0 +1,16 @@
+# Принудительно LF для всего, что исполняется на Linux-сервере.
+# Иначе Windows-CRLF ломает bash (#!/usr/bin/env bash\r) и Dockerfile.
+* text=auto eol=lf
+
+*.sh        text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.py        text eol=lf
+Dockerfile  text eol=lf
+Makefile    text eol=lf
+*.md        text eol=lf
+
+# Бинарники не трогать
+*.png binary
+*.jpg binary
+*.gz  binary

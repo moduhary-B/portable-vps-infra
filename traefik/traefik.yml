@@ -1,0 +1,31 @@
+# ============================================================
+#  Traefik — статическая конфигурация
+#  Маршруты сервисов задаются через docker labels (см. compose/*.yml),
+#  здесь только общие настройки. SSL терминируется на Cloudflare edge,
+#  поэтому Traefik слушает обычный http (entrypoint web).
+# ============================================================
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+api:
+  dashboard: true
+  # дашборд наружу не выставляем; смотреть через `docker exec` или приватный поддомен
+
+entryPoints:
+  web:
+    address: ":80"
+
+providers:
+  docker:
+    exposedByDefault: false        # сервис попадает в проксирование только с label enable=true
+    network: edge                  # общая docker-сеть для traefik <-> сервисы
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+log:
+  level: INFO
+
+accessLog: {}

@@ -1,0 +1,29 @@
+# ============================================================
+#  Traefik — динамическая конфигурация (middlewares)
+#  Подключается к роутерам через label:
+#    traefik.http.routers.<name>.middlewares=secure-headers@file
+# ============================================================
+http:
+  middlewares:
+    secure-headers:
+      headers:
+        frameDeny: true
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+
+    # Доверяем только Cloudflare — реальный IP клиента из заголовка CF.
+    # (трафик приходит исключительно из туннеля, но на всякий случай)
+    cf-realip:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+
+    compress:
+      compress: {}
+
+    # Базовый rate-limit для публичных сервисов
+    ratelimit-public:
+      rateLimit:
+        average: 50
+        burst: 100

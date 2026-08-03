@@ -1,0 +1,36 @@
+# ============================================================
+#  Cloudflared — конфигурация туннеля и ingress-маршрутов
+#  Часть правил (поддомены сервисов) генерируется scripts/subdomain.sh
+#  между маркерами BEGIN/END MANAGED. Руками туда не пиши.
+#
+#  ${CF_TUNNEL_ID} и ${DOMAIN} подставляются при старте контейнера
+#  (envsubst в entrypoint, см. compose/core.yml).
+#
+#  ВАЖНО: cloudflared матчит ingress СВЕРХУ ВНИЗ. Конкретные поддомены
+#  (прямые проброски на localhost) идут ДО wildcard, иначе их
+#  перехватит traefik.
+# ============================================================
+tunnel: ${CF_TUNNEL_ID}
+credentials-file: /etc/cloudflared/credentials.json
+warp-routing:
+  enabled: false
+ingress:
+  # --- Весь остальной веб/API идёт через traefik по wildcard ---
+  - hostname: "*.${DOMAIN}"
+    # --- BEGIN MANAGED: прямые проброски сервисов (subdomain.sh) ---
+    # Сюда subdomain.sh дописывает конкретные поддомены, которые
+    # пробрасываются напрямую (например opencode.${DOMAIN} -> host:3000).
+    # Должны стоять ВЫШЕ wildcard ниже.
+    # --- END MANAGED ---
+
+    service: http://traefik:80
+  # Апекс домена (example.com) wildcard *.${DOMAIN} НЕ покрывает — отдельное правило.
+  - hostname: "${DOMAIN}"
+    service: http://traefik:80
+  # Страница веб-оплаты site-pay-bot. yarov.top — ОТДЕЛЬНАЯ зона, wildcard
+  # *.${DOMAIN} её не покрывает, поэтому нужно явное правило → traefik (там
+  # роутер Host(`payment.yarov.top`)). DNS CNAME заводится вручную в CF-панели.
+  - hostname: "payment.yarov.top"
+    service: http://traefik:80
+  # Обязательное правило-заглушка в конце
+  - service: http_status:404

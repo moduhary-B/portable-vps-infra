@@ -1,0 +1,42 @@
+# --- Конфигурация ---
+# config.env — НЕСЕКРЕТНАЯ конфигурация, КОММИТИТСЯ (тут не игнорится).
+# .env — необязательный локальный оверрайд, не коммитим.
+# .env.runtime — расшифрованные секреты, не коммитим.
+.env
+.env.runtime
+*.runtime
+
+# --- Секреты в открытом виде ---
+# В git попадает ТОЛЬКО secrets.enc.yaml (зашифрованный).
+secrets/secrets.yaml
+secrets/secrets.enc.yaml
+secrets/*.dec.yaml
+*.age
+age-key.txt
+age.key
+.sops.yaml
+
+# --- Состояние / данные ---
+# running.yml генерируется make snapshot (с timestamp) — не коммитим, чтобы
+# не плодить шум. Источник правды для restore — restic-копия /srv/data/_state/.
+state/running.yml
+data/
+volumes/
+*.dump
+*.sql
+*.tar.zst
+
+# --- Cloudflare tunnel credentials (json с секретом туннеля) ---
+cloudflared/*.json
+!cloudflared/config.yml
+cloudflared/config.rendered.yml
+
+# --- Traefik ACME (если вдруг используется не туннель) ---
+traefik/acme.json
+
+# --- Системное ---
+.DS_Store
+*.log
+*.swp
+.idea/
+.vscode/
